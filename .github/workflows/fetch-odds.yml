@@ -1,0 +1,35 @@
+# .github/workflows/fetch-odds.yml — mirrors football-data.co.uk Premier League odds into this repo.
+# The FPL model reads the result from raw.githubusercontent.com (the only host its sandbox can reach).
+name: fetch-odds
+on:
+  schedule:
+    - cron: '17 */6 * * *'      # every 6 hours (UTC)
+  workflow_dispatch: {}          # "Run workflow" button for a manual pull
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download
+        run: |
+          set -euo pipefail
+          mkdir -p data/snapshots
+          UA="Mozilla/5.0 (fpl-odds mirror)"
+          # all 2026-27 PL matches played so far: 1X2 + over/under 2.5, pre-closing (Fri/Tue afternoon) and closing odds
+          curl -fsSL -A "$UA" https://www.football-data.co.uk/mmz4281/2627/E0.csv -o data/E0_2627.csv
+          # the next round: same odds columns, Premier League rows only
+          curl -fsSL -A "$UA" https://www.football-data.co.uk/fixtures.csv -o /tmp/fx.csv
+          { head -1 /tmp/fx.csv; grep -a '^E0,' /tmp/fx.csv || true; } > /tmp/fx_E0.csv
+          # keep a dated copy only when the upcoming odds actually changed (point-in-time history)
+          if [ "$(wc -l < /tmp/fx_E0.csv)" -gt 1 ] && ! cmp -s /tmp/fx_E0.csv data/fixtures_E0.csv; then
+            cp /tmp/fx_E0.csv data/fixtures_E0.csv
+            cp /tmp/fx_E0.csv "data/snapshots/fixtures_E0_$(date -u +%Y%m%dT%H%MZ).csv"
+          fi
+      - name: Commit if changed
+        run: |
+          git config user.name "odds-bot"
+          git config user.email "odds-bot@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || { git commit -m "odds $(date -u +%Y-%m-%dT%H:%MZ)"; git push; }
